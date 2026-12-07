@@ -171,7 +171,7 @@ function errorFor(code: number, stderr: string): ScanError {
     return { kind: "usage", error: msg ? `That link didn't work: ${msg}` : "That link didn't work." };
   }
   if (code === 4) {
-    if (/b(403|429)b|rate.?limit/i.test(msg)) return { kind: "fetch", error: "GitHub is limiting requests right now. Try again in a minute." };
+    if (/\b(403|429)\b|rate.?limit/i.test(msg)) return { kind: "fetch", error: "GitHub is limiting requests right now. Try again in a minute." };
     if (/not found|404/i.test(msg)) return { kind: "fetch", error: "GitHub couldn't find that. Check the link, and note that only public repositories work here." };
     if (/limit|too large|too many/i.test(msg)) return { kind: "fetch", error: "That skill is too large to scan here. Use the CLI for big repositories." };
     return { kind: "fetch", error: "We couldn't download that skill from GitHub." };
