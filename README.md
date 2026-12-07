@@ -10,7 +10,7 @@
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)](#supported-platforms)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584)](https://www.rust-lang.org)
 
-[Install](#install) · [Use it](#use-it) · [How it works](#how-it-works) · [What it catches](#what-it-catches) · [Roadmap](#roadmap) · [Known limits](docs/limits.md) · [Security](SECURITY.md)
+**[Try it in your browser](https://skillsniff.vercel.app)** · [Install](#install) · [Use it](#use-it) · [How it works](#how-it-works) · [What it catches](#what-it-catches) · [Roadmap](#roadmap) · [Known limits](docs/limits.md) · [Security](SECURITY.md)
 
 </div>
 
@@ -23,6 +23,8 @@ But a skill is also a bundle of instructions and scripts that your agent trusts 
 skillsniff checks a skill before you install it. It reads every instruction and every script, never runs any of them, and gives you one clear answer: **PASS**, **CAUTION** or **BLOCK**, with the exact file and line behind every finding.
 
 Install it once, and your agent checks every skill for you from then on.
+
+**Try it now, no install:** paste a skill link at **[skillsniff.vercel.app](https://skillsniff.vercel.app)**.
 
 ## Why skillsniff
 
@@ -37,6 +39,10 @@ Skills give your agent abilities like brainstorming, debugging, reviewing and pl
 skillsniff checks a skill before it ever reaches your agent.
 
 ## Install
+
+### In your browser
+
+Open **[skillsniff.vercel.app](https://skillsniff.vercel.app)** and paste a link to a public skill on GitHub, or upload a `.zip`. You get the verdict, the evidence and a link you can share. Nothing in the skill is run. For private skills, use the CLI below.
 
 ### Ask your agent
 
