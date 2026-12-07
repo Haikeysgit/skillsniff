@@ -4,7 +4,7 @@
 // for local development set SKILLSNIFF_BIN to a skillsniff binary instead.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -54,7 +54,7 @@ function find(dir) {
 const bin = find(work);
 if (!bin) { console.error("fetch-engine: no skillsniff binary in the archive"); process.exit(1); }
 mkdirSync(binDir, { recursive: true });
-renameSync(bin, target);
+copyFileSync(bin, target);
 chmodSync(target, 0o755);
 rmSync(work, { recursive: true, force: true });
 console.log(`fetch-engine: skillsniff ${VERSION} ready at bin/skillsniff (sha256 ${got.slice(0, 12)}…)`);
