@@ -9,6 +9,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - `skillsniff setup` no longer replaces a newer skillsniff skill with the older copy built into the program. Skill text changes no longer need a release.
 - The README sentence to give your agent now names the program too, so agents install it without stopping to ask.
 
+### Fixed
+
+- Scanning one skill folder inside a large GitHub repository no longer fails with "too large". The size limit now applies to the files kept for the scan, not to the whole repository download.
+- Updated `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650, and replaced the yanked `pin-project-lite` 0.2.17.
+
 ## [0.1.3] - 2026-11-19
 
 ### Changed

@@ -14,7 +14,8 @@ use zip::ZipArchive;
 use zip::result::ZipError;
 
 use super::limits::{
-    Budget, EntryCounter, StreamGuard, file_too_large, ratio_exceeded, total_exceeded,
+    Budget, EntryCounter, SELECTED_STREAM_MAX, StreamGuard, file_too_large, ratio_exceeded,
+    total_exceeded,
 };
 use super::{
     AcquireError, Acquired, Entry, EntryKind, Limits, Quarantine, create_dir, plan, write_file,
@@ -158,13 +159,24 @@ fn tar_entry<R: Read>(e: &tar::Entry<'_, R>) -> Result<Option<(Entry, u64)>, Acq
 fn with_tar<T>(
     bytes: &[u8],
     limits: &Limits,
+    selection: &Selection,
     f: impl FnOnce(
         &mut tar::Archive<&mut StreamGuard<MultiGzDecoder<&[u8]>>>,
     ) -> Result<T, AcquireError>,
 ) -> Result<T, AcquireError> {
     // Every gzip member, as `gzip -d` reads them: a first-member-only
     // decoder would hide entries stored in later members.
-    let mut stream = StreamGuard::new(MultiGzDecoder::new(bytes), limits, bytes.len() as u64);
+    // A GitHub tarball (strip_top) holds a whole repository, of which a skill
+    // is often a small part. Kept entries are still charged against
+    // `max_total_bytes`; the stream itself is bounded by the ratio and a
+    // separate, larger ceiling so big repositories can be read through.
+    let decoder = MultiGzDecoder::new(bytes);
+    let compressed = bytes.len() as u64;
+    let mut stream = if selection.strip_top {
+        StreamGuard::with_ceiling(decoder, limits, compressed, SELECTED_STREAM_MAX)
+    } else {
+        StreamGuard::new(decoder, limits, compressed)
+    };
     let result = {
         let mut archive = tar::Archive::new(&mut stream);
         f(&mut archive)
@@ -272,7 +284,7 @@ pub(crate) fn extract_tar_gz_selected(
     let compressed = bytes.len() as u64;
 
     // Pass 1: validate, count and plan.
-    let (entries, matched) = with_tar(bytes, limits, |archive| {
+    let (entries, matched) = with_tar(bytes, limits, selection, |archive| {
         let mut selector = Selector::new(selection);
         let mut counter = EntryCounter::new(limits);
         let mut declared = 0u64;
@@ -309,7 +321,7 @@ pub(crate) fn extract_tar_gz_selected(
 
     // Pass 2: extract what the plan allows, re-checking that each entry is
     // the one planned.
-    with_tar(bytes, limits, |archive| {
+    with_tar(bytes, limits, selection, |archive| {
         let mut selector = Selector::new(selection);
         let mut budget = Budget::new(limits, Some(compressed));
         let mut planned = entries.iter().zip(&plan.skip);
@@ -429,4 +441,81 @@ fn extract_zip(bytes: &[u8], limits: &Limits, root: &Path) -> Result<Vec<Signal>
         }
     }
     Ok(plan.signals)
+}
+
+#[cfg(test)]
+mod large_repo_tests {
+    use super::*;
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    /// A repository tarball whose unselected bulk is far over the content
+    /// limit, with a small skill folder inside it.
+    fn repo_tarball(bulk_bytes: usize) -> Vec<u8> {
+        let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        let mut add = |path: &str, data: &[u8]| {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            builder.append_data(&mut h, path, data).unwrap();
+        };
+        // pseudo-random so it does not compress away
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let bulk: Vec<u8> = (0..bulk_bytes)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect();
+        add("repo-abc/assets/bulk.bin", &bulk);
+        add(
+            "repo-abc/skills/demo/SKILL.md",
+            b"---\nname: demo\ndescription: A demo skill.\n---\nHello.\n",
+        );
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    fn small_limits() -> Limits {
+        Limits {
+            max_total_bytes: 1024 * 1024,
+            ..Limits::default()
+        }
+    }
+
+    #[test]
+    fn a_skill_folder_in_a_big_repository_extracts() {
+        let tgz = repo_tarball(20 * 1024 * 1024);
+        let dir = tempfile::tempdir().unwrap();
+        let sel = Selection {
+            strip_top: true,
+            subpath: Some("skills/demo".into()),
+        };
+        extract_tar_gz_selected(&tgz, &small_limits(), dir.path(), &sel)
+            .expect("skill folder should extract");
+        assert!(dir.path().join("SKILL.md").is_file());
+        assert!(!dir.path().join("bulk.bin").exists());
+    }
+
+    #[test]
+    fn kept_content_is_still_capped() {
+        let tgz = repo_tarball(20 * 1024 * 1024);
+        let dir = tempfile::tempdir().unwrap();
+        let sel = Selection {
+            strip_top: true,
+            subpath: None,
+        };
+        let err = extract_tar_gz_selected(&tgz, &small_limits(), dir.path(), &sel).unwrap_err();
+        assert!(matches!(err, AcquireError::LimitExceeded(_)), "{err:?}");
+    }
+
+    #[test]
+    fn plain_archives_keep_the_tight_stream_bound() {
+        let tgz = repo_tarball(20 * 1024 * 1024);
+        let dir = tempfile::tempdir().unwrap();
+        let err = extract_tar_gz(&tgz, &small_limits(), dir.path()).unwrap_err();
+        assert!(matches!(err, AcquireError::LimitExceeded(_)), "{err:?}");
+    }
 }
