@@ -4,7 +4,8 @@ import { Shell } from "@/components/Shell";
 import { Chat } from "@/components/Chat";
 import { isError } from "@/lib/engine";
 import { resultPath, scanCached } from "@/lib/cache";
-import { headline } from "@/lib/plain";
+import { headline, repoLine } from "@/lib/plain";
+import { isRepo } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -19,6 +20,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const r = await scanCached(inputOf(slug));
   if (isError(r)) return { title: "skillsniff" };
+  if (isRepo(r)) {
+    const t = `${r.source.display}: ${r.skills.length} skills, ${r.verdict ?? "UNKNOWN"} · skillsniff`;
+    return { title: t, description: repoLine(r), openGraph: { title: t, description: repoLine(r) } };
+  }
   const h = headline(r.report);
   return {
     title: `${r.skill.name}: ${r.report.verdict} · skillsniff`,

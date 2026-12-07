@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Report, ScanError, ScanResult, Snippet } from "./types";
+import type { RepoScan, RepoSkill, Report, ScanError, ScanResult, Snippet } from "./types";
 import { sortFindings } from "./plain";
 
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
@@ -91,9 +91,17 @@ async function readDescription(root: string): Promise<{ name: string | null; des
     if (!m) return { name: null, description: null };
     const fm = m[1];
     const pick = (k: string) => {
-      const line = fm.match(new RegExp(`^${k}:\\s*(.+)$`, "m"));
+      const line = fm.match(new RegExp(`^${k}:[ \\t]*(.*)$`, "m"));
       if (!line) return null;
-      return line[1].trim().replace(/^["']|["']$/g, "").slice(0, 400) || null;
+      let v = line[1].trim();
+      // YAML block scalars (| |- > >-): the value is the indented lines that follow.
+      if (/^[|>][+-]?$/.test(v) || v === "") {
+        const after = fm.slice((line.index ?? 0) + line[0].length).split("\n").slice(1);
+        const body: string[] = [];
+        for (const l of after) { if (/^\s+\S/.test(l) || (l.trim() === "" && body.length)) body.push(l.trim()); else if (l.trim()) break; }
+        v = body.join(" ").replace(/\s+/g, " ").trim();
+      }
+      return v.replace(/^["']|["']$/g, "").slice(0, 400) || null;
     };
     return { name: pick("name"), description: pick("description") };
   } catch {
@@ -199,15 +207,140 @@ async function finish(res: RunOut, workdir: string, source: ScanResult["source"]
   };
 }
 
-export async function scanGithub(input: string): Promise<ScanResult | ScanError> {
-  const g = parseGithub(input);
-  if (!g) return { kind: "usage", error: "Paste a link to a skill on GitHub, like github.com/owner/repo/tree/main/skills/name." };
+async function scanOne(g: GithubSource, input: string, timeoutMs = 45_000): Promise<ScanResult | ScanError> {
   const workdir = await fs.mkdtemp(path.join(os.tmpdir(), "ss-web-"));
   const arg = engineArg(g);
-  const res = await run(["scan", arg, "--json", "--keep"], workdir);
+  const res = await run(["scan", arg, "--json", "--keep"], workdir, timeoutMs);
   const display = `${g.owner}/${g.repo}${g.path ? " · " + g.path.split("/").pop() : ""}`;
   const url = `https://github.com/${g.owner}/${g.repo}${g.ref || g.path ? `/tree/${g.ref ?? "HEAD"}${g.path ? "/" + g.path : ""}` : ""}`;
   return finish(res, workdir, { input, display, owner: g.owner, repo: g.repo, path: g.path, url });
+}
+
+/* ---------- whole-repository links ---------- */
+
+/** Folders that hold test data, not skills anyone installs. Only checked below the pasted path. */
+const NOT_SKILLS = /^(tests?|__tests__|fixtures?|__fixtures__|testdata|test-data|node_modules|vendor)$/i;
+const MAX_SKILLS = 30;
+const PARALLEL = 6;
+/** Stop starting new scans after this long, so the reply lands inside the 60 s request limit. */
+const BUDGET_MS = 36_000;
+
+async function githubApi<T>(route: string): Promise<T | null> {
+  const token = process.env.GITHUB_TOKEN;
+  try {
+    const res = await fetch(`https://api.github.com${route}`, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "skillsniff-web", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(10_000),
+      cache: "no-store",
+    });
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Find every SKILL.md folder under the pasted path at one exact commit. Returns null
+ * when GitHub can't tell us, so the caller falls back to a plain scan.
+ */
+async function discover(g: GithubSource): Promise<{ commit: string; folders: string[] } | null> {
+  const ref = g.ref ?? "HEAD";
+  const c = await githubApi<{ sha: string; commit: { tree: { sha: string } } }>(`/repos/${g.owner}/${g.repo}/commits/${ref}`);
+  if (!c?.sha) return null;
+  const t = await githubApi<{ truncated: boolean; tree: { path: string; type: string }[] }>(`/repos/${g.owner}/${g.repo}/git/trees/${c.commit.tree.sha}?recursive=1`);
+  if (!t || t.truncated) return null;
+  const prefix = g.path ?? "";
+  const folders: string[] = [];
+  for (const e of t.tree) {
+    if (e.type !== "blob" || !/(^|\/)SKILL\.md$/.test(e.path)) continue;
+    const dir = e.path.replace(/\/?SKILL\.md$/, "");
+    if (prefix && dir !== prefix && !dir.startsWith(prefix + "/")) continue;
+    const below = prefix ? dir.slice(prefix.length).replace(/^\//, "") : dir;
+    if (below.split("/").some((s) => NOT_SKILLS.test(s))) continue;
+    folders.push(dir);
+  }
+  return { commit: c.sha, folders };
+}
+
+/** The copy a person would most likely install: skills/<name> first, then Claude Code's, then the shortest. */
+function rank(p: string): number {
+  if (/^(skills\/)?[^/.][^/]*$/.test(p)) return 0;
+  if (p.startsWith(".claude/skills/")) return 1;
+  if (!p.startsWith(".")) return 2;
+  return 3;
+}
+
+function pickCopy(paths: string[]): string {
+  return [...paths].sort((a, b) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b))[0];
+}
+
+async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; out[k] = await fn(items[k]); }
+  }));
+  return out;
+}
+
+const ORDER: Record<string, number> = { BLOCK: 0, CAUTION: 1, PASS: 2 };
+
+export async function scanGithub(input: string, pathOf?: (r: ScanResult) => string | null): Promise<ScanResult | RepoScan | ScanError> {
+  const g = parseGithub(input);
+  if (!g) return { kind: "usage", error: "Paste a link to a skill on GitHub, like github.com/owner/repo/tree/main/skills/name." };
+  const found = await discover(g);
+  const prefix = g.path ?? "";
+  // GitHub didn't answer, nothing found, or the link already points at one skill: scan it as pasted.
+  if (!found || found.folders.length === 0 || found.folders.includes(prefix)) {
+    return scanOne(found ? { ...g, ref: found.commit } : g, input);
+  }
+  const pinned = { ...g, ref: found.commit };
+
+  // Group copies of the same skill (one per agent folder) by folder name.
+  const groups = new Map<string, string[]>();
+  for (const f of found.folders) {
+    const name = (f.split("/").pop() || g.repo).toLowerCase();
+    groups.set(name, [...(groups.get(name) ?? []), f]);
+  }
+
+  if (groups.size === 1) {
+    const copies = [...groups.values()][0];
+    const scanned = pickCopy(copies);
+    const r = await scanOne({ ...pinned, path: scanned }, input);
+    if (isError(r)) return r;
+    return copies.length > 1 ? { ...r, repo: { copies: copies.sort(), scanned } } : r;
+  }
+
+  const picks = [...groups.values()].map((copies) => ({ path: pickCopy(copies), copies: copies.length })).sort((a, b) => a.path.localeCompare(b.path));
+  const start = Date.now();
+  const results = await pool(picks.slice(0, MAX_SKILLS), PARALLEL, (p) => (Date.now() - start > BUDGET_MS ? Promise.resolve(null) : scanOne({ ...pinned, path: p.path }, input, Math.max(5_000, 54_000 - (Date.now() - start)))));
+  const skills: RepoSkill[] = [];
+  const notScanned: string[] = picks.slice(MAX_SKILLS).map((p) => p.path);
+  results.forEach((r, k) => {
+    const p = picks[k];
+    if (!r) notScanned.push(p.path);
+    else skills.push(isError(r) ? { ...p, error: r.error } : { ...p, result: r, link: pathOf?.(r) ?? null });
+  });
+  skills.sort((a, b) => (ORDER[a.result?.report.verdict ?? "PASS"] ?? 3) - (ORDER[b.result?.report.verdict ?? "PASS"] ?? 3) || (a.error ? 1 : 0) - (b.error ? 1 : 0) || a.path.localeCompare(b.path));
+  const ok = skills.filter((s) => s.result);
+  if (!ok.length) return { kind: "fetch", error: skills[0]?.error ?? "We couldn't scan the skills in that repository." };
+  const verdict = ok.map((s) => s.result!.report.verdict).sort((a, b) => ORDER[a] - ORDER[b])[0];
+  return {
+    kind: "repo",
+    source: {
+      input,
+      display: `${g.owner}/${g.repo}${prefix ? " · " + prefix.split("/").pop() : ""}`,
+      owner: g.owner,
+      repo: g.repo,
+      path: g.path,
+      url: `https://github.com/${g.owner}/${g.repo}/tree/${found.commit}${prefix ? "/" + prefix : ""}`,
+    },
+    commit: found.commit,
+    verdict,
+    skills,
+    notScanned,
+    scannedAt: new Date().toISOString(),
+  };
 }
 
 export async function scanZip(name: string, data: Buffer): Promise<ScanResult | ScanError> {
@@ -220,6 +353,6 @@ export async function scanZip(name: string, data: Buffer): Promise<ScanResult | 
   return finish(res, workdir, { input: safe, display: safe });
 }
 
-export function isError(r: ScanResult | ScanError): r is ScanError {
+export function isError(r: ScanResult | RepoScan | ScanError): r is ScanError {
   return (r as ScanError).error !== undefined;
 }

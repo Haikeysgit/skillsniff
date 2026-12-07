@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { Finding, ScanResult, Snippet } from "@/lib/types";
-import { CHECKS, countsLine, headline, plainFinding, shortSha, sortFindings } from "@/lib/plain";
+import { CHECKS, agentOf, countsLine, headline, plainFinding, shortSha, sortFindings } from "@/lib/plain";
 import { Copy, Mark, Ok } from "./icons";
 
 function initials(s?: string) {
@@ -34,7 +34,7 @@ function FindingCard({ f, snippets, tone }: { f: Finding; snippets?: Snippet[]; 
   );
 }
 
-export function Result({ r, link, toast }: { r: ScanResult; link: string | null; toast: (s: string) => void }) {
+export function Result({ r, link, toast, bare = false }: { r: ScanResult; link: string | null; toast: (s: string) => void; bare?: boolean }) {
   const [all, setAll] = useState(false);
   const [help, setHelp] = useState(false);
   const rep = r.report;
@@ -53,9 +53,7 @@ export function Result({ r, link, toast }: { r: ScanResult; link: string | null;
     try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast("Couldn't copy. Select the text instead."); }
   };
 
-  return (
-    <div className="bot">
-      <div className="who"><Mark /></div>
+  const body = (
       <div>
         <div className="ticket">
           <div className="ava">{initials(r.source.owner)}</div>
@@ -73,6 +71,12 @@ export function Result({ r, link, toast }: { r: ScanResult; link: string | null;
             <small>{v === "BLOCK" ? "DO NOT INSTALL" : v === "PASS" ? "NO RED FLAGS" : "READ FIRST"}</small>
           </div>
         </div>
+
+        {r.repo ? (
+          <p className="copies">
+            This repository ships this skill in <b>{r.repo.copies.length} places</b>, one copy per agent ({r.repo.copies.slice(0, 6).map(agentOf).join(", ")}{r.repo.copies.length > 6 ? ", …" : ""}). We checked the one at <span className="mono">{r.repo.scanned}</span>.
+          </p>
+        ) : null}
 
         <h2 className="verdict">{h.lead} <span className={v}>{h.rest}</span></h2>
         <p className="subline">{v === "PASS" ? "Every check ran and found no known red flags. No red flags doesn't mean perfect, so only install skills you need." : `${countsLine(rep)}. Nothing in this skill was run.`}</p>
@@ -128,6 +132,12 @@ export function Result({ r, link, toast }: { r: ScanResult; link: string | null;
           </div>
         ) : null}
       </div>
+  );
+  if (bare) return body;
+  return (
+    <div className="bot">
+      <div className="who"><Mark /></div>
+      {body}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { Finding, Report, Severity, Verdict } from "./types";
+import type { Finding, RepoScan, Report, Severity, Verdict } from "./types";
 
 const SEVERITY_ORDER: Severity[] = ["critical", "high", "medium", "low"];
 
@@ -86,4 +86,22 @@ export const CHECKS: { key: string; label: string }[] = [
 
 export function shortSha(sha?: string | null): string {
   return sha ? sha.slice(0, 7) : "";
+}
+
+/** "3 skills checked: 1 blocked, 2 clean." for a whole-repository scan. */
+export function repoLine(r: RepoScan): string {
+  const n = (v: Verdict) => r.skills.filter((s) => s.result?.report.verdict === v).length;
+  const parts = [
+    n("BLOCK") ? `${n("BLOCK")} blocked` : "",
+    n("CAUTION") ? `${n("CAUTION")} to read first` : "",
+    n("PASS") ? `${n("PASS")} clean` : "",
+    r.skills.some((s) => s.error) ? `${r.skills.filter((s) => s.error).length} couldn't be scanned` : "",
+  ].filter(Boolean);
+  return `${r.skills.length} skills checked: ${parts.join(", ")}.`;
+}
+
+/** Folder name of a path inside a repository, for a copies list. */
+export function agentOf(p: string): string {
+  const top = p.split("/")[0];
+  return top.startsWith(".") ? top.slice(1) : top;
 }

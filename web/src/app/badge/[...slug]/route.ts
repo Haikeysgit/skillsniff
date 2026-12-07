@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { isError } from "@/lib/engine";
 import { scanCached } from "@/lib/cache";
+import { isRepo } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -23,7 +24,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ slu
   const { slug } = await params;
   const input = slug.map(decodeURIComponent).join("/").replace(/\.svg$/, "");
   const r = await scanCached(input);
-  const value = isError(r) ? "UNKNOWN" : r.report.verdict;
+  const value = isError(r) ? "UNKNOWN" : isRepo(r) ? (r.verdict ?? "UNKNOWN") : r.report.verdict;
   return new Response(svg(value), {
     headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=3600, s-maxage=3600" },
   });

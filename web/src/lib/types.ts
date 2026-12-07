@@ -48,6 +48,37 @@ export interface ScanResult {
   /** Code around the locations of each shown finding, keyed by finding index. */
   snippets: Record<number, Snippet[]>;
   scannedAt: string;
+  /** Set when a repository link led to one skill that ships in several places (one copy per agent). */
+  repo?: { copies: string[]; scanned: string };
+}
+
+export interface RepoSkill {
+  /** Folder of the copy that was scanned, relative to the repository root. */
+  path: string;
+  /** How many folders in the repository hold this skill. */
+  copies: number;
+  result?: ScanResult;
+  link?: string | null;
+  error?: string;
+}
+
+/** Every skill found under a repository link, each scanned on its own. */
+export interface RepoScan {
+  kind: "repo";
+  source: { input: string; display: string; owner: string; repo: string; path?: string; url: string };
+  commit: string;
+  /** Worst verdict across the skills that were scanned. */
+  verdict: Verdict | null;
+  skills: RepoSkill[];
+  /** Skills found but not scanned because of the per-request cap. */
+  notScanned: string[];
+  scannedAt: string;
+}
+
+export type AnyResult = ScanResult | RepoScan;
+
+export function isRepo(r: unknown): r is RepoScan {
+  return !!r && (r as RepoScan).kind === "repo";
 }
 
 export interface ScanError {
