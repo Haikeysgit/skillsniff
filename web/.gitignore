@@ -42,3 +42,5 @@ next-env.d.ts
 
 # skillsniff engine binary (downloaded at build)
 /bin
+
+.vercel
