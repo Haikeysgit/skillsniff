@@ -286,6 +286,9 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
 const ORDER: Record<string, number> = { BLOCK: 0, CAUTION: 1, PASS: 2 };
 
 export async function scanGithub(input: string, pathOf?: (r: ScanResult) => string | null): Promise<ScanResult | RepoScan | ScanError> {
+  // GitHub names never contain a dot, so a first part like gitlab.com is another site.
+  const host = input.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").split("/")[0];
+  if (host.includes(".") && host.toLowerCase() !== "github.com") return { kind: "usage", error: "Only public GitHub links work here. For skills on other sites, download the skill and upload it as a .zip, or scan its folder with the CLI." };
   const g = parseGithub(input);
   if (!g) return { kind: "usage", error: "Paste a link to a skill on GitHub, like github.com/owner/repo/tree/main/skills/name." };
   const found = await discover(g);

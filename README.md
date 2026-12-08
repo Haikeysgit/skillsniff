@@ -30,6 +30,10 @@ Install it once, and your agent checks every skill for you from then on.
 
 **Try it now, no install:** paste a skill link or a whole repository at **[skillsniff.vercel.app](https://skillsniff.vercel.app)**.
 
+<p align="center">
+  <a href="https://skillsniff.vercel.app"><img src="assets/web-block.png" alt="The skillsniff website blocking a skill that sends AWS keys to the internet, with the file and line as evidence" width="640"></a>
+</p>
+
 ## Why skillsniff
 
 Skills give your agent abilities like brainstorming, debugging, reviewing and planning. A malicious skill can:
@@ -47,10 +51,6 @@ skillsniff checks a skill before it ever reaches your agent.
 ### In your browser
 
 Open **[skillsniff.vercel.app](https://skillsniff.vercel.app)** and paste a link to a public skill on GitHub, or upload a `.zip`. Nothing in the skill is run. For private skills, use the CLI below.
-
-<p align="center">
-  <img src="assets/web-block.png" alt="The skillsniff website blocking a skill that sends AWS keys to the internet, with the file and line as evidence" width="100%">
-</p>
 
 - **Paste a whole repository.** skillsniff finds every skill in it and checks each one, pinned to the same commit. A repository with one skill copied into a folder per agent is checked once.
 - **See why.** Every finding shows the file, the line and the code, next to what the skill says it does.
