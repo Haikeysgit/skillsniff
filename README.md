@@ -1,5 +1,9 @@
 <div align="center">
 
+<img src="assets/logo.svg" alt="skillsniff logo" width="72">
+
+# skillsniff
+
 <img src="assets/terminal-welcome.png" alt="The skillsniff welcome screen in a terminal: the SKILLSNIFF banner, a welcome box and tips" width="720">
 
 **If a skill smells off, you'll know.**
@@ -24,7 +28,7 @@ skillsniff checks a skill before you install it. It reads every instruction and 
 
 Install it once, and your agent checks every skill for you from then on.
 
-**Try it now, no install:** paste a skill link at **[skillsniff.vercel.app](https://skillsniff.vercel.app)**.
+**Try it now, no install:** paste a skill link or a whole repository at **[skillsniff.vercel.app](https://skillsniff.vercel.app)**.
 
 ## Why skillsniff
 
@@ -42,7 +46,21 @@ skillsniff checks a skill before it ever reaches your agent.
 
 ### In your browser
 
-Open **[skillsniff.vercel.app](https://skillsniff.vercel.app)** and paste a link to a public skill on GitHub, or upload a `.zip`. You get the verdict, the evidence and a link you can share. Nothing in the skill is run. For private skills, use the CLI below.
+Open **[skillsniff.vercel.app](https://skillsniff.vercel.app)** and paste a link to a public skill on GitHub, or upload a `.zip`. Nothing in the skill is run. For private skills, use the CLI below.
+
+<p align="center">
+  <img src="assets/web-block.png" alt="The skillsniff website blocking a skill that sends AWS keys to the internet, with the file and line as evidence" width="100%">
+</p>
+
+- **Paste a whole repository.** skillsniff finds every skill in it and checks each one, pinned to the same commit. A repository with one skill copied into a folder per agent is checked once.
+- **See why.** Every finding shows the file, the line and the code, next to what the skill says it does.
+- **Share it.** Each result has a link pinned to the exact commit that was checked.
+- **Your scans stay in the tab.** The sidebar lists the skills you checked in this browser tab. Nothing is saved anywhere else.
+- **Badge for skill authors.** Put your skill's verdict on its GitHub page:
+
+  ```md
+  [![skillsniff](https://skillsniff.vercel.app/badge/OWNER/REPO/PATH)](https://skillsniff.vercel.app/r/OWNER/REPO/PATH)
+  ```
 
 ### Ask your agent
 
@@ -184,6 +202,7 @@ Checks for dependencies (typosquatted packages, known vulnerabilities) and repos
 | Claude Code | ✅ Available |
 | Codex | ✅ Available |
 | Any terminal | ✅ Available |
+| Web browser | ✅ Available at [skillsniff.vercel.app](https://skillsniff.vercel.app) |
 | Cursor, Gemini CLI, Copilot | Planned |
 | MCP server | Planned |
 | GitHub Action | Planned |
