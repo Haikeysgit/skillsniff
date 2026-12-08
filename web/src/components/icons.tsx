@@ -3,10 +3,13 @@ import type { SVGProps } from "react";
 type P = SVGProps<SVGSVGElement>;
 const base = (size = 20): P => ({ width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true });
 
-export const Mark = (p: P) => (
-  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" aria-hidden {...p}>
-    <path d="M13 3h5l3 3v13a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" stroke="#F1EADB" strokeWidth="1.7" strokeLinejoin="round" />
-    <path d="M2.5 8.5q2-2 4 0M2 12q2.5-2 5 0M2.5 15.5q2-2 4 0" stroke="#8F8CF6" strokeWidth="1.7" strokeLinecap="round" />
+/** The skillsniff logo (assets/logo.svg): a teal tile with a file being sniffed. */
+export const Mark = ({ size = 28, ...p }: P & { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden {...p}>
+    <rect width="64" height="64" rx="16" fill="#0B6E69" />
+    <path d="M33 15h10l9 9v23a3 3 0 0 1-3 3H33a3 3 0 0 1-3-3V18a3 3 0 0 1 3-3z" fill="none" stroke="#fff" strokeWidth="3.6" strokeLinejoin="round" />
+    <path d="M43 15v9h9" fill="none" stroke="#fff" strokeWidth="3.6" strokeLinejoin="round" />
+    <path d="M11 25q5-5 11 0M9 33q6-5 13 0M11 41q5-5 11 0" fill="none" stroke="#fff" strokeWidth="3.6" strokeLinecap="round" />
   </svg>
 );
 export const Chat = (p: P) => <svg {...base()} {...p}><path d="M4 5h16v11H9l-5 4z" /></svg>;

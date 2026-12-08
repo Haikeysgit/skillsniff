@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const engine = ["./bin/**"];
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   // Ship the skillsniff binary with every server route that scans.
   outputFileTracingIncludes: {
     "/api/scan": engine,

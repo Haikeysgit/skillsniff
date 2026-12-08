@@ -50,7 +50,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className={`shell ${wide ? "wide" : "narrow"} ${drawer ? "drawer" : ""}`}>
       <header className="mbar">
         <button className="mbtn" onClick={() => setDrawer(true)} aria-label="Open menu" aria-expanded={drawer}><Menu /></button>
-        <a href="/" className="mname" onClick={go({ kind: "new" })}><Mark /> skillsniff</a>
+        <a href="/" className="mname" onClick={go({ kind: "new" })}><Mark size={30} /> skillsniff</a>
         <a href="/" className="mbtn" onClick={go({ kind: "new" })} aria-label="New scan"><NewScan /></a>
       </header>
 
@@ -58,7 +58,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
       <aside className="side" aria-label="Main">
         <div className="stop">
-          <a href="/" className="brand" onClick={go({ kind: "new" })} aria-label="skillsniff home"><span className="mk"><Mark /></span><span className="lb">skillsniff</span></a>
+          {/* Collapsed, the logo opens the sidebar (and shows that on hover), like a chat app. */}
+          <a
+            href="/"
+            className="brand"
+            onClick={(e) => { if (!wide && window.matchMedia("(min-width: 901px)").matches) { e.preventDefault(); toggle(); } else go({ kind: "new" })(e); }}
+            aria-label={wide ? "skillsniff home" : "Open sidebar"}
+            title={wide ? undefined : "Open sidebar"}
+          >
+            <span className="mk"><Mark size={36} /><span className="op" aria-hidden><Panel /></span></span><span className="lb">skillsniff</span>
+          </a>
           <button className="pan desk" onClick={toggle} aria-label={wide ? "Close sidebar" : "Open sidebar"} title={wide ? "Close sidebar" : "Open sidebar"}><Panel /></button>
           <button className="pan mob" onClick={() => setDrawer(false)} aria-label="Close menu"><Close /></button>
         </div>

@@ -66,7 +66,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .repo .n { font-weight: 600; }
 .repo .p { font: 13px var(--mono); color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; }
-.bot .who { width: 40px; height: 40px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line2); display: grid; place-items: center; }
+.bot .who { width: 40px; height: 40px; display: grid; place-items: center; }
 .say { font-size: 17px; line-height: 1.6; padding-top: 7px; }
 .say .m { color: var(--mute); }
 
@@ -275,7 +275,10 @@ html, body { overflow-x: hidden; }
 .side .lb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stop { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 44px; padding: 0 2px; margin-bottom: 8px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; font: 700 17px var(--display); letter-spacing: -.01em; color: var(--ink); }
-.brand .mk { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--surface2); border: 1px solid var(--line2); display: grid; place-items: center; }
+.brand .mk { position: relative; width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center; }
+.brand .op { position: absolute; inset: 2px; border-radius: 10px; display: none; place-items: center; color: var(--ink); background: var(--surface); }
+.shell.narrow .brand:hover .op, .shell.narrow .brand:focus-visible .op { display: grid; }
+.shell.narrow .pan.desk { display: none; }
 .pan { width: 36px; height: 36px; flex: none; border-radius: 10px; display: grid; place-items: center; color: var(--faint); transition: color .2s, background .2s; }
 .pan:hover { color: var(--ink); background: var(--surface); }
 .pan.mob { display: none; }
@@ -322,3 +325,5 @@ html, body { overflow-x: hidden; }
   .topline { display: none; }
   .agents, .termsec { scroll-margin-top: 64px; }
 }
+.bot .who svg { width: 36px; height: 36px; }
+@media (max-width: 900px) { .shell.narrow .brand:hover .op { display: none; } }
