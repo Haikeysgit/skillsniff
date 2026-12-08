@@ -39,7 +39,8 @@ export function Chat({ initial }: { initial?: { input: string; result: AnyResult
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
-  const follow = useRef(true);
+  // A shared result opens at its top; only new scans follow the conversation down.
+  const follow = useRef(!initial);
 
   // The first result on a shared-link page joins this tab's list too.
   useEffect(() => {
