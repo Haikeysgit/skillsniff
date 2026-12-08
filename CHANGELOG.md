@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-08
+
 ### Changed
 
 - `skillsniff setup` no longer replaces a newer skillsniff skill with the older copy built into the program. Skill text changes no longer need a release.
