@@ -30,3 +30,7 @@ export const Ok = ({ color = "#5FD39A", ...p }: P & { color?: string }) => (
 );
 export const Whiff = (p: P) => <svg {...base(22)} strokeWidth={2} {...p}><path d="M4 8q2.5-3 5 0t5 0 5 0M4 13q2.5-3 5 0t5 0 5 0M4 18q2.5-3 5 0t5 0 5 0" /></svg>;
 export const Arrow = (p: P) => <svg {...base(16)} strokeWidth={2} {...p}><path d="M12 5v14M6 13l6 6 6-6" /></svg>;
+export const Panel = (p: P) => <svg {...base()} {...p}><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M9.5 4.5v15" /></svg>;
+export const Menu = (p: P) => <svg {...base()} strokeWidth={2} {...p}><path d="M4 7h16M4 12h16M4 17h10" /></svg>;
+export const Close = (p: P) => <svg {...base()} strokeWidth={2} {...p}><path d="M6 6l12 12M18 6L6 18" /></svg>;
+export const NewScan = (p: P) => <svg {...base()} {...p}><path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6" /><path d="M18 15v6M15 18h6" /></svg>;
