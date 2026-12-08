@@ -8,7 +8,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import os from "node:os";
 import path from "node:path";
 
-const VERSION = process.env.SKILLSNIFF_VERSION || "0.1.3";
+const VERSION = process.env.SKILLSNIFF_VERSION || "0.1.4";
 const ASSET = "skillsniff-cli-x86_64-unknown-linux-musl.tar.xz";
 const BASE = `https://github.com/Haikeysgit/skillsniff/releases/download/v${VERSION}`;
 const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
