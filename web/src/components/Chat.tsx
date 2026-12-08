@@ -7,6 +7,7 @@ import { RepoResult } from "./RepoResult";
 import { AgentsSection } from "./AgentsSection";
 import { Link as LinkIc, Lock, Mark, Plus, Up } from "./icons";
 import { REPO } from "./Shell";
+import { find, onNavigate, remember, setActive } from "@/lib/session";
 
 type Entry = {
   id: number;
@@ -38,10 +39,43 @@ export function Chat({ initial }: { initial?: { input: string; result: AnyResult
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const nextId = useRef(1);
+  const follow = useRef(true);
+
+  // The first result on a shared-link page joins this tab's list too.
+  useEffect(() => {
+    if (initial) setActive(remember(initial.input, initial.result.source.display, initial.result, initial.link));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The sidebar asks for a new scan or a past one without loading a page.
+  useEffect(() => onNavigate((d) => {
+    if (d.kind === "new") {
+      setEntries([]);
+      setText("");
+      setActive(null);
+      window.history.replaceState(null, "", d.hash ? `/#${d.hash}` : "/");
+      setTimeout(() => {
+        const el = d.hash ? document.getElementById(d.hash) : null;
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+        else window.scrollTo({ top: 0 });
+      }, 30);
+      return;
+    }
+    const s = find(d.key);
+    if (s?.result) {
+      follow.current = false;
+      setEntries([{ id: nextId.current++, input: s.input, display: s.display, phase: "done", result: s.result, link: s.link }]);
+      setActive(s.key);
+      window.history.replaceState(null, "", s.link ?? "/");
+      window.scrollTo({ top: 0 });
+    } else if (s?.link) {
+      window.location.href = s.link;
+    }
+  }), []);
 
   const toast = useCallback((s: string) => { setToastMsg(s); setTimeout(() => setToastMsg(null), 1800); }, []);
 
-  useEffect(() => { if (entries.length) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [entries]);
+  useEffect(() => { if (entries.length && follow.current) endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [entries]);
 
   const update = (id: number, patch: Partial<Entry>) => setEntries((es) => es.map((e) => (e.id === id ? { ...e, ...patch } : e)));
 
@@ -52,13 +86,17 @@ export function Chat({ initial }: { initial?: { input: string; result: AnyResult
     setEntries((es) => [...es, { id, input, display, phase: "sniff", result: null, link: null }]);
     setText("");
     setBusy(true);
+    follow.current = true;
     try {
       const res = file
         ? await fetch("/api/scan", { method: "POST", body: (() => { const f = new FormData(); f.append("file", file); return f; })() })
         : await fetch(`/api/scan?src=${encodeURIComponent(input)}`);
       const data = (await res.json()) as (AnyResult & { link: string | null }) | ScanError;
       if (!res.ok || "error" in data) update(id, { phase: "error", error: (data as ScanError).error ?? "Something went wrong." });
-      else update(id, { result: data, link: data.link });
+      else {
+        update(id, { result: data, link: data.link });
+        setActive(remember(input, data.source.display || display, data, data.link));
+      }
     } catch {
       update(id, { phase: "error", error: "Couldn't reach the scanner. Check your connection and try again." });
     } finally {
