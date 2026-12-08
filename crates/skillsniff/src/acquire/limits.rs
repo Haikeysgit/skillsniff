@@ -38,6 +38,11 @@ impl Default for Limits {
 /// records on top of `max_total_bytes`.
 const STREAM_OVERHEAD: u64 = 16 * 1024 * 1024;
 
+/// Decompressed bytes a GitHub tarball may stream through when only a part of
+/// it is kept. Selected entries still count against `max_total_bytes`; this
+/// only bounds how much of the rest of the repository may pass by unkept.
+pub(crate) const SELECTED_STREAM_MAX: u64 = 1024 * 1024 * 1024;
+
 /// Decompressed bytes always allowed, so tiny archives whose fixed tar
 /// padding compresses extremely well are not mistaken for bombs.
 const STREAM_FLOOR: u64 = 1024 * 1024;
@@ -169,8 +174,19 @@ pub(crate) struct StreamGuard<R> {
 
 impl<R: Read> StreamGuard<R> {
     pub(crate) fn new(inner: R, limits: &Limits, compressed: u64) -> Self {
+        Self::with_ceiling(
+            inner,
+            limits,
+            compressed,
+            limits.max_total_bytes.saturating_add(STREAM_OVERHEAD),
+        )
+    }
+
+    /// Like [`StreamGuard::new`], with an explicit size ceiling for the
+    /// decompressed stream. The ratio bound still applies.
+    pub(crate) fn with_ceiling(inner: R, limits: &Limits, compressed: u64, ceiling: u64) -> Self {
         let by_ratio = ratio_cap(limits, compressed).max(STREAM_FLOOR);
-        let by_size = limits.max_total_bytes.saturating_add(STREAM_OVERHEAD);
+        let by_size = ceiling;
         let (cap, error) = if by_ratio <= by_size {
             (by_ratio, ratio_exceeded(limits))
         } else {
