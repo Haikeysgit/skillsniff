@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use super::limits::{Budget, EntryCounter};
 use super::{
-    AcquireError, Acquired, Entry, EntryKind, Limits, Quarantine, create_dir, plan, write_file,
+    AcquireError, Acquired, Entry, EntryKind, Limits, Quarantine, create_dir, plan, skip_too_large,
+    write_file,
 };
 
 /// Windows `FILE_ATTRIBUTE_REPARSE_POINT`.
@@ -122,7 +123,12 @@ pub fn acquire_local_dir(path: &Path, limits: &Limits) -> Result<Acquired, Acqui
             sources.push((abs, keep_meta));
         }
     }
-    let plan = plan(&entries);
+    let sizes: Vec<u64> = sources
+        .iter()
+        .map(|(_, meta)| meta.as_ref().map_or(0, fs::Metadata::len))
+        .collect();
+    let mut plan = plan(&entries);
+    skip_too_large(&mut plan, &entries, &sizes, limits);
 
     let quarantine = Quarantine::new()?;
     let root = quarantine.root();

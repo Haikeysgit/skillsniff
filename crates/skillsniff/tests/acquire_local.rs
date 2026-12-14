@@ -393,6 +393,7 @@ fn limits_default_to_spec_values() {
     assert_eq!(l.max_total_bytes, 50 * 1024 * 1024);
     assert_eq!(l.max_files, 5_000);
     assert_eq!(l.max_file_bytes, 10 * 1024 * 1024);
+    assert_eq!(l.max_download_bytes, 512 * 1024 * 1024);
     assert_eq!(l.max_ratio, 100);
     assert_eq!(l.fetch_timeout, std::time::Duration::from_secs(60));
 }
@@ -401,7 +402,7 @@ fn limits_default_to_spec_values() {
 fn inventory_patterns_constant_lists_every_pattern() {
     assert_eq!(
         INVENTORY_PATTERNS,
-        ["symlink", "hardlink", "case_collision"]
+        ["symlink", "hardlink", "case_collision", "too_large"]
     );
 }
 
@@ -563,27 +564,46 @@ fn duplicate_and_file_versus_directory_entries_collide() {
 }
 
 #[test]
-fn per_file_and_total_limits_trip_while_streaming() {
+fn files_too_large_are_listed_not_read() {
     // Random-ish bytes so the ratio limit stays out of the way.
     let data: Vec<u8> = (0..64 * 1024u32)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
         .collect();
 
+    // One file over the per-file limit: listed, not read; the rest is kept.
     let per_file = Limits {
         max_file_bytes: 1024,
         ..Limits::default()
     };
-    let (_t, tp) = write_archive("big.tgz", &tar_gz(&[("big.bin", Raw::File(&data, 0o644))]));
-    match acquire_archive(&tp, &per_file).unwrap_err() {
-        AcquireError::LimitExceeded(msg) => assert!(msg.contains("file"), "{msg}"),
-        other => panic!("{other:?}"),
-    }
-    let (_z, zp) = write_archive("big.zip", &zip_bytes(&[("big.bin", ZipRaw::File(&data))]));
-    assert!(matches!(
-        acquire_archive(&zp, &per_file).unwrap_err(),
-        AcquireError::LimitExceeded(_)
-    ));
+    let check = |acq: &Acquired| {
+        let sigs = inventory(acq, "too_large");
+        assert_eq!(sigs.len(), 1, "{:?}", acq.signals);
+        assert_eq!(files(sigs[0]), ["big.bin"]);
+        assert!(sigs[0].evidence.contains("big.bin"), "{}", sigs[0].evidence);
+        assert_eq!(tree(acq.quarantine.root()), ["SKILL.md"]);
+    };
+    let (_t, tp) = write_archive(
+        "big.tgz",
+        &tar_gz(&[
+            ("SKILL.md", Raw::File(b"ok", 0o644)),
+            ("big.bin", Raw::File(&data, 0o644)),
+        ]),
+    );
+    check(&acquire_archive(&tp, &per_file).unwrap());
+    let (_z, zp) = write_archive(
+        "big.zip",
+        &zip_bytes(&[
+            ("SKILL.md", ZipRaw::File(b"ok")),
+            ("big.bin", ZipRaw::File(&data)),
+        ]),
+    );
+    check(&acquire_archive(&zp, &per_file).unwrap());
+    let src = TempDir::new().unwrap();
+    fs::write(src.path().join("SKILL.md"), "ok").unwrap();
+    fs::write(src.path().join("big.bin"), &data).unwrap();
+    check(&acquire_local_dir(src.path(), &per_file).unwrap());
 
+    // Over the total: the biggest files are dropped first, small ones kept.
     let total = Limits {
         max_total_bytes: 100 * 1024,
         ..Limits::default()
@@ -591,21 +611,17 @@ fn per_file_and_total_limits_trip_while_streaming() {
     let (_t2, tp2) = write_archive(
         "two.tgz",
         &tar_gz(&[
+            ("SKILL.md", Raw::File(b"ok", 0o644)),
             ("a.bin", Raw::File(&data, 0o644)),
-            ("b.bin", Raw::File(&data, 0o644)),
+            ("b.bin", Raw::File(&data[..1000], 0o644)),
+            ("c.bin", Raw::File(&data, 0o644)),
         ]),
     );
-    match acquire_archive(&tp2, &total).unwrap_err() {
-        AcquireError::LimitExceeded(msg) => assert!(msg.contains("total"), "{msg}"),
-        other => panic!("{other:?}"),
-    }
-
-    let src = TempDir::new().unwrap();
-    fs::write(src.path().join("big.bin"), &data).unwrap();
-    assert!(matches!(
-        acquire_local_dir(src.path(), &per_file).unwrap_err(),
-        AcquireError::LimitExceeded(_)
-    ));
+    let acq = acquire_archive(&tp2, &total).unwrap();
+    let sigs = inventory(&acq, "too_large");
+    assert_eq!(sigs.len(), 1, "{:?}", acq.signals);
+    assert_eq!(files(sigs[0]), ["a.bin"]);
+    assert_eq!(tree(acq.quarantine.root()), ["SKILL.md", "b.bin", "c.bin"]);
 }
 
 #[test]

@@ -72,12 +72,22 @@ fn two_skill_dirs_lists_both() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "b/SKILL.md", GOOD);
     write(dir.path(), "a/x/SKILL.md", GOOD);
-    write(dir.path(), "SKILL.md", GOOD);
     let inv = build_inventory(dir.path()).unwrap();
     match detect_skill(&inv, dir.path()) {
-        Err(TargetError::MultipleSkills(dirs)) => assert_eq!(dirs, [".", "a/x", "b"]),
+        Err(TargetError::MultipleSkills(dirs)) => assert_eq!(dirs, ["a/x", "b"]),
         other => panic!("unexpected {other:?}"),
     }
+}
+
+#[test]
+fn a_root_skill_md_wins_over_nested_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "b/SKILL.md", GOOD);
+    write(dir.path(), "docs/SKILL.md", GOOD);
+    write(dir.path(), "SKILL.md", GOOD);
+    let inv = build_inventory(dir.path()).unwrap();
+    let skill = detect_skill(&inv, dir.path()).expect("the root is the skill");
+    assert_eq!(skill.skill_md, "SKILL.md");
 }
 
 #[test]

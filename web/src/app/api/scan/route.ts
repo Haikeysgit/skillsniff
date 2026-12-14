@@ -3,7 +3,7 @@ import { isError, scanZip } from "@/lib/engine";
 import { allow, resultPath, scanCached } from "@/lib/cache";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 function ipOf(req: NextRequest): string {
   return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "local";

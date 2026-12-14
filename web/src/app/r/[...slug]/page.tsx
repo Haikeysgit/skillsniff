@@ -8,7 +8,7 @@ import { headline, repoLine } from "@/lib/plain";
 import { isRepo } from "@/lib/types";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 type Props = { params: Promise<{ slug: string[] }> };
 

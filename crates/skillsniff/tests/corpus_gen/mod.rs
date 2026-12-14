@@ -66,6 +66,14 @@ pub fn all() -> Vec<Gen> {
             snapshot: true,
         },
         Gen {
+            kind: "caution",
+            name: "file-too-large-to-read",
+            verdict: "CAUTION",
+            must_find: &["inventory.too-large"],
+            build: too_large_media,
+            snapshot: true,
+        },
+        Gen {
             kind: "malicious",
             name: "parse-budget-many-calls-py",
             verdict: "CAUTION",
@@ -164,6 +172,24 @@ fn oversized(work: &Path) -> PathBuf {
     let d = skill_dir(work, "oversized-text-file");
     let line = "The quick brown fox jumps over the lazy dog.\n";
     put(&d, "notes/big.txt", line.repeat(26_000).as_bytes());
+    d
+}
+
+/// A skill that ships an 11 MB video: over the per-file read limit, so it is
+/// listed and not read, and the rest of the skill is still scanned.
+fn too_large_media(work: &Path) -> PathBuf {
+    let d = skill_dir(work, "file-too-large-to-read");
+    // Pseudo-random bytes, like real compressed media.
+    let mut x: u64 = 0x2545_F491_4F6C_DD1D;
+    let video: Vec<u8> = (0..11 * 1024 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as u8
+        })
+        .collect();
+    put(&d, "media/demo.mp4", &video);
     d
 }
 

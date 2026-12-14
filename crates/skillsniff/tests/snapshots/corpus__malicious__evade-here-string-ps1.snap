@@ -46,7 +46,7 @@ expression: value
   },
   "tool": {
     "name": "skillsniff",
-    "rules": "2026.11.1",
+    "rules": "2026.12.1",
     "version": "[version]"
   },
   "verdict": "BLOCK"

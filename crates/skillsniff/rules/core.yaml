@@ -2,7 +2,7 @@
 # `where` entry equals the signal field of the same name (`a|b` lists
 # alternatives). When several rules match one signal, the one with the most
 # `where` entries wins, then the higher severity.
-version: "2026.11.1"
+version: "2026.12.1"
 rules:
   # ---- Files that are not plain files -----------------------------------
   - id: inventory.symlink
@@ -26,6 +26,13 @@ rules:
     where: {pattern: "case_collision"}
     explain: Two entries differ only in letter case. On case-insensitive file systems one overwrites the other, so the content that runs can differ from the content that was reviewed.
     advice: Rename or remove one of the colliding files.
+  - id: inventory.too-large
+    severity: medium
+    title: Files too large to read
+    signal: Inventory
+    where: {pattern: "too_large"}
+    explain: Some files are bigger than skillsniff reads (10 MB for one file, 50 MB in all). They were listed but not read, so anything hidden inside them was not checked. Everything else in the skill was.
+    advice: Check that the listed files are what they look like, such as images or videos, before you install the skill.
 
   # ---- Instructions -----------------------------------------------------
   - id: instructions.prompt-injection

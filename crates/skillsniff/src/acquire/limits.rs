@@ -9,13 +9,18 @@ use crate::model::sanitize_evidence;
 /// Bounds on what an acquisition may produce (spec §7.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
-    /// Total bytes of file content written into the quarantine.
+    /// Total bytes of file content read into the quarantine. Files that do
+    /// not fit are listed, not read, and the scan says so.
     pub max_total_bytes: u64,
     /// Number of non-directory entries (files and links). Directories are
     /// bounded separately by the same number.
     pub max_files: u32,
-    /// Bytes of content in any single file.
+    /// Bytes of content read from any single file. Larger files are listed,
+    /// not read.
     pub max_file_bytes: u64,
+    /// Bytes of archive that may be downloaded or loaded: a GitHub tarball
+    /// or a local .zip or .tar.gz. Bounds memory, not what gets read.
+    pub max_download_bytes: u64,
     /// Bytes written may not exceed `max_ratio` times the archive size.
     pub max_ratio: u32,
     /// Network fetch timeout, used by remote sources.
@@ -28,20 +33,17 @@ impl Default for Limits {
             max_total_bytes: 50 * 1024 * 1024,
             max_files: 5_000,
             max_file_bytes: 10 * 1024 * 1024,
+            max_download_bytes: 512 * 1024 * 1024,
             max_ratio: 100,
             fetch_timeout: Duration::from_secs(60),
         }
     }
 }
 
-/// Extra decompressed bytes allowed for tar headers, padding and long-name
-/// records on top of `max_total_bytes`.
-const STREAM_OVERHEAD: u64 = 16 * 1024 * 1024;
-
-/// Decompressed bytes a GitHub tarball may stream through when only a part of
-/// it is kept. Selected entries still count against `max_total_bytes`; this
-/// only bounds how much of the rest of the repository may pass by unkept.
-pub(crate) const SELECTED_STREAM_MAX: u64 = 1024 * 1024 * 1024;
+/// Decompressed bytes a tarball may stream through. Files that are not read
+/// (outside the selected folder, or too large) still pass through the
+/// decompressor; this bounds that work. The ratio bound also applies.
+const STREAM_MAX: u64 = 1024 * 1024 * 1024;
 
 /// Decompressed bytes always allowed, so tiny archives whose fixed tar
 /// padding compresses extremely well are not mistaken for bombs.
@@ -67,6 +69,17 @@ pub(crate) fn total_exceeded(limits: &Limits) -> AcquireError {
     AcquireError::LimitExceeded(format!(
         "total extracted size exceeds the limit of {} bytes",
         limits.max_total_bytes
+    ))
+}
+
+pub(crate) fn stream_exceeded() -> AcquireError {
+    AcquireError::LimitExceeded(format!("archive unpacks to more than {STREAM_MAX} bytes"))
+}
+
+pub(crate) fn download_exceeded(limits: &Limits, what: &str) -> AcquireError {
+    AcquireError::LimitExceeded(format!(
+        "{what} is larger than the download limit of {} bytes",
+        limits.max_download_bytes
     ))
 }
 
@@ -174,23 +187,12 @@ pub(crate) struct StreamGuard<R> {
 
 impl<R: Read> StreamGuard<R> {
     pub(crate) fn new(inner: R, limits: &Limits, compressed: u64) -> Self {
-        Self::with_ceiling(
-            inner,
-            limits,
-            compressed,
-            limits.max_total_bytes.saturating_add(STREAM_OVERHEAD),
-        )
-    }
-
-    /// Like [`StreamGuard::new`], with an explicit size ceiling for the
-    /// decompressed stream. The ratio bound still applies.
-    pub(crate) fn with_ceiling(inner: R, limits: &Limits, compressed: u64, ceiling: u64) -> Self {
         let by_ratio = ratio_cap(limits, compressed).max(STREAM_FLOOR);
-        let by_size = ceiling;
+        let by_size = STREAM_MAX;
         let (cap, error) = if by_ratio <= by_size {
             (by_ratio, ratio_exceeded(limits))
         } else {
-            (by_size, total_exceeded(limits))
+            (by_size, stream_exceeded())
         };
         StreamGuard {
             inner,

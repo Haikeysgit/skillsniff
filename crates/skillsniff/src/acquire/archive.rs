@@ -13,12 +13,10 @@ use flate2::read::MultiGzDecoder;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use super::limits::{
-    Budget, EntryCounter, SELECTED_STREAM_MAX, StreamGuard, file_too_large, ratio_exceeded,
-    total_exceeded,
-};
+use super::limits::{Budget, EntryCounter, StreamGuard, download_exceeded};
 use super::{
-    AcquireError, Acquired, Entry, EntryKind, Limits, Quarantine, create_dir, plan, write_file,
+    AcquireError, Acquired, Entry, EntryKind, Limits, Quarantine, create_dir, plan, skip_too_large,
+    write_file,
 };
 use crate::model::{Signal, sanitize_evidence};
 
@@ -59,7 +57,7 @@ pub fn acquire_archive(path: &Path, limits: &Limits) -> Result<Acquired, Acquire
             "{source}: archive type not supported (expected .zip, .tar.gz or .tgz)"
         ))
     })?;
-    let bytes = read_capped(path, limits.max_total_bytes)?;
+    let bytes = read_capped(path, limits)?;
 
     let quarantine = Quarantine::new()?;
     let signals = match format {
@@ -74,38 +72,16 @@ pub fn acquire_archive(path: &Path, limits: &Limits) -> Result<Acquired, Acquire
     })
 }
 
-/// Reads at most `cap` bytes, failing if the file is larger.
-fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>, AcquireError> {
+/// Reads the archive, failing if it is over the download limit.
+fn read_capped(path: &Path, limits: &Limits) -> Result<Vec<u8>, AcquireError> {
+    let cap = limits.max_download_bytes;
     let file = fs::File::open(path)?;
     let mut bytes = Vec::new();
     file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > cap {
-        return Err(AcquireError::LimitExceeded(format!(
-            "archive is larger than the total limit of {cap} bytes"
-        )));
+        return Err(download_exceeded(limits, "archive"));
     }
     Ok(bytes)
-}
-
-/// Checks a declared entry size against the limits before any data is read.
-fn check_declared(
-    limits: &Limits,
-    path: &str,
-    size: u64,
-    declared_total: &mut u64,
-    compressed: u64,
-) -> Result<(), AcquireError> {
-    if size > limits.max_file_bytes {
-        return Err(file_too_large(limits, path));
-    }
-    *declared_total = declared_total.saturating_add(size);
-    if *declared_total > limits.max_total_bytes {
-        return Err(total_exceeded(limits));
-    }
-    if *declared_total > u64::from(limits.max_ratio).saturating_mul(compressed) {
-        return Err(ratio_exceeded(limits));
-    }
-    Ok(())
 }
 
 // ------------------------------------------------------------------- tar
@@ -159,24 +135,18 @@ fn tar_entry<R: Read>(e: &tar::Entry<'_, R>) -> Result<Option<(Entry, u64)>, Acq
 fn with_tar<T>(
     bytes: &[u8],
     limits: &Limits,
-    selection: &Selection,
     f: impl FnOnce(
         &mut tar::Archive<&mut StreamGuard<MultiGzDecoder<&[u8]>>>,
     ) -> Result<T, AcquireError>,
 ) -> Result<T, AcquireError> {
     // Every gzip member, as `gzip -d` reads them: a first-member-only
     // decoder would hide entries stored in later members.
-    // A GitHub tarball (strip_top) holds a whole repository, of which a skill
-    // is often a small part. Kept entries are still charged against
-    // `max_total_bytes`; the stream itself is bounded by the ratio and a
-    // separate, larger ceiling so big repositories can be read through.
+    // Entries that are not read (outside the selection, or too large) still
+    // pass through the decompressor; the guard bounds that work. What is
+    // read is charged to the budget separately.
     let decoder = MultiGzDecoder::new(bytes);
     let compressed = bytes.len() as u64;
-    let mut stream = if selection.strip_top {
-        StreamGuard::with_ceiling(decoder, limits, compressed, SELECTED_STREAM_MAX)
-    } else {
-        StreamGuard::new(decoder, limits, compressed)
-    };
+    let mut stream = StreamGuard::new(decoder, limits, compressed);
     let result = {
         let mut archive = tar::Archive::new(&mut stream);
         f(&mut archive)
@@ -284,11 +254,11 @@ pub(crate) fn extract_tar_gz_selected(
     let compressed = bytes.len() as u64;
 
     // Pass 1: validate, count and plan.
-    let (entries, matched) = with_tar(bytes, limits, selection, |archive| {
+    let (entries, sizes, matched) = with_tar(bytes, limits, |archive| {
         let mut selector = Selector::new(selection);
         let mut counter = EntryCounter::new(limits);
-        let mut declared = 0u64;
         let mut entries = Vec::new();
+        let mut sizes = Vec::new();
         for e in archive.entries().map_err(bad_tar)? {
             let e = e.map_err(bad_tar)?;
             let Some((entry, size)) = tar_entry(&e)? else {
@@ -299,15 +269,17 @@ pub(crate) fn extract_tar_gz_selected(
             };
             match entry.kind {
                 EntryKind::Dir => counter.add_dir()?,
-                EntryKind::File => {
-                    counter.add_file()?;
-                    check_declared(limits, &entry.path, size, &mut declared, compressed)?;
-                }
+                EntryKind::File => counter.add_file()?,
                 _ => counter.add_file()?,
             }
+            sizes.push(if entry.kind == EntryKind::File {
+                size
+            } else {
+                0
+            });
             entries.push(entry);
         }
-        Ok((entries, selector.matched))
+        Ok((entries, sizes, selector.matched))
     })?;
     if let Some(sub) = &selection.subpath
         && !matched
@@ -317,11 +289,12 @@ pub(crate) fn extract_tar_gz_selected(
             sanitize_evidence(sub)
         )));
     }
-    let plan = plan(&entries);
+    let mut plan = plan(&entries);
+    skip_too_large(&mut plan, &entries, &sizes, limits);
 
     // Pass 2: extract what the plan allows, re-checking that each entry is
     // the one planned.
-    with_tar(bytes, limits, selection, |archive| {
+    with_tar(bytes, limits, |archive| {
         let mut selector = Selector::new(selection);
         let mut budget = Budget::new(limits, Some(compressed));
         let mut planned = entries.iter().zip(&plan.skip);
@@ -378,10 +351,11 @@ fn extract_zip(bytes: &[u8], limits: &Limits, root: &Path) -> Result<Vec<Signal>
         return Err(super::limits::files_exceeded(limits));
     }
 
-    // Pass 1: validate, count and plan. Declared sizes are checked early but
-    // cannot be trusted; the budget re-checks real bytes in pass 2.
+    // Pass 1: validate, count and plan. Declared sizes choose what is too
+    // large to read but cannot be trusted; the budget re-checks real bytes in
+    // pass 2.
     let mut counter = EntryCounter::new(limits);
-    let mut declared = 0u64;
+    let mut sizes = Vec::new();
     let mut entries = Vec::new();
     let mut indices = Vec::new();
     for i in 0..archive.len() {
@@ -405,10 +379,7 @@ fn extract_zip(bytes: &[u8], limits: &Limits, root: &Path) -> Result<Vec<Signal>
         };
         match entry.kind {
             EntryKind::Dir => counter.add_dir()?,
-            EntryKind::File => {
-                counter.add_file()?;
-                check_declared(limits, &entry.path, size, &mut declared, compressed)?;
-            }
+            EntryKind::File => counter.add_file()?,
             EntryKind::Symlink { .. } => {
                 counter.add_file()?;
                 let f = archive.by_index(i).map_err(zip_err)?;
@@ -420,10 +391,16 @@ fn extract_zip(bytes: &[u8], limits: &Limits, root: &Path) -> Result<Vec<Signal>
             }
             EntryKind::Hardlink { .. } => counter.add_file()?,
         }
+        sizes.push(if entry.kind == EntryKind::File {
+            size
+        } else {
+            0
+        });
         entries.push(entry);
         indices.push(i);
     }
-    let plan = plan(&entries);
+    let mut plan = plan(&entries);
+    skip_too_large(&mut plan, &entries, &sizes, limits);
 
     // Pass 2: extract what the plan allows.
     let mut budget = Budget::new(limits, Some(compressed));
@@ -499,23 +476,35 @@ mod large_repo_tests {
         assert!(!dir.path().join("bulk.bin").exists());
     }
 
+    fn too_large(signals: &[Signal]) -> Vec<String> {
+        signals
+            .iter()
+            .filter(|s| s.fields.get("pattern").map(String::as_str) == Some("too_large"))
+            .flat_map(|s| s.locations.iter().map(|l| l.file.clone()))
+            .collect()
+    }
+
     #[test]
-    fn kept_content_is_still_capped() {
+    fn a_whole_repository_with_a_big_file_lists_it_and_reads_the_rest() {
         let tgz = repo_tarball(20 * 1024 * 1024);
         let dir = tempfile::tempdir().unwrap();
         let sel = Selection {
             strip_top: true,
             subpath: None,
         };
-        let err = extract_tar_gz_selected(&tgz, &small_limits(), dir.path(), &sel).unwrap_err();
-        assert!(matches!(err, AcquireError::LimitExceeded(_)), "{err:?}");
+        let signals = extract_tar_gz_selected(&tgz, &small_limits(), dir.path(), &sel)
+            .expect("a big file must not stop the scan");
+        assert_eq!(too_large(&signals), ["assets/bulk.bin"]);
+        assert!(dir.path().join("skills/demo/SKILL.md").is_file());
+        assert!(!dir.path().join("assets/bulk.bin").exists());
     }
 
     #[test]
-    fn plain_archives_keep_the_tight_stream_bound() {
+    fn plain_archives_list_big_files_too() {
         let tgz = repo_tarball(20 * 1024 * 1024);
         let dir = tempfile::tempdir().unwrap();
-        let err = extract_tar_gz(&tgz, &small_limits(), dir.path()).unwrap_err();
-        assert!(matches!(err, AcquireError::LimitExceeded(_)), "{err:?}");
+        let signals = extract_tar_gz(&tgz, &small_limits(), dir.path())
+            .expect("a big file must not stop the scan");
+        assert_eq!(too_large(&signals), ["repo-abc/assets/bulk.bin"]);
     }
 }

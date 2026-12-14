@@ -380,7 +380,7 @@ fn oversized_download_is_a_limit_error() {
         }
     }));
     let limits = Limits {
-        max_total_bytes: CAP,
+        max_download_bytes: CAP,
         ..Limits::default()
     };
     let err = acquire_github_with_token(&gh(None), &limits, &srv.base, &srv.base, false, None)
@@ -400,7 +400,7 @@ fn content_length_is_not_trusted() {
         }
     }));
     let limits = Limits {
-        max_total_bytes: CAP,
+        max_download_bytes: CAP,
         ..Limits::default()
     };
     let err = acquire_github_with_token(&gh(None), &limits, &srv.base, &srv.base, false, None)
