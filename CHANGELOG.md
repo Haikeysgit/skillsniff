@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - Rules version 2026.12.1, with the new `inventory.too-large` rule.
+- Updated `serde` to 1.0.230; 1.0.229 was yanked.
 
 ## [0.1.4] - 2026-12-08
 
