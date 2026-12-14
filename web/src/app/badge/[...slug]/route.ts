@@ -4,7 +4,7 @@ import { scanCached } from "@/lib/cache";
 import { isRepo } from "@/lib/types";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const COLORS: Record<string, [string, string]> = {
   PASS: ["#5FD39A", "#0F2A1C"],

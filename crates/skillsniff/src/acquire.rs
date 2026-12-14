@@ -8,7 +8,9 @@
 //!   created, they become `INVENTORY` signals;
 //! - files are created with `create_new`, so nothing is ever written through
 //!   an existing path, and without executable bits;
-//! - sizes, counts and the decompression ratio are checked while streaming.
+//! - sizes, counts and the decompression ratio are checked while streaming;
+//! - files too large to read are listed, not read, and become an
+//!   `INVENTORY` signal, so a skill that ships big media is still scanned.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -32,11 +34,15 @@ pub use limits::Limits;
 pub use local::acquire_local_dir;
 
 /// Values of the `pattern` field on `INVENTORY` signals produced here.
-pub const INVENTORY_PATTERNS: &[&str] = &["symlink", "hardlink", "case_collision"];
+pub const INVENTORY_PATTERNS: &[&str] = &["symlink", "hardlink", "case_collision", "too_large"];
 
 const PATTERN_SYMLINK: &str = "symlink";
 const PATTERN_HARDLINK: &str = "hardlink";
 const PATTERN_CASE_COLLISION: &str = "case_collision";
+const PATTERN_TOO_LARGE: &str = "too_large";
+
+/// Files named in one `too_large` signal's evidence; the rest are counted.
+const TOO_LARGE_NAMED: usize = 8;
 
 /// Longest accepted entry path, in bytes.
 const MAX_PATH_BYTES: usize = 1024;
@@ -353,6 +359,80 @@ pub(crate) fn plan(entries: &[Entry]) -> Plan {
             .cmp(&(b.fields.get("pattern"), &b.locations[0].file))
     });
     Plan { skip, signals }
+}
+
+/// Marks files that are too large to read: every file over
+/// `max_file_bytes`, then the largest of the rest until what remains fits in
+/// `max_total_bytes`. `sizes` is parallel to `entries` (declared sizes, 0 for
+/// anything that is not a file). The marked files are skipped, never read,
+/// and listed in one `too_large` signal, so the verdict can't be PASS.
+pub(crate) fn skip_too_large(plan: &mut Plan, entries: &[Entry], sizes: &[u64], limits: &Limits) {
+    let mut unread: Vec<usize> = Vec::new();
+    let mut kept: Vec<usize> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if plan.skip[i] || e.kind != EntryKind::File {
+            continue;
+        }
+        if sizes[i] > limits.max_file_bytes {
+            unread.push(i);
+        } else {
+            kept.push(i);
+        }
+    }
+    let mut total: u64 = kept.iter().map(|&i| sizes[i]).sum();
+    if total > limits.max_total_bytes {
+        // Drop the biggest first: that keeps the most files (scripts and
+        // instructions are small) inside the budget.
+        kept.sort_by(|&a, &b| {
+            sizes[b]
+                .cmp(&sizes[a])
+                .then(entries[a].path.cmp(&entries[b].path))
+        });
+        for &i in &kept {
+            if total <= limits.max_total_bytes {
+                break;
+            }
+            total -= sizes[i];
+            unread.push(i);
+        }
+    }
+    if unread.is_empty() {
+        return;
+    }
+    unread.sort_by(|&a, &b| {
+        sizes[b]
+            .cmp(&sizes[a])
+            .then(entries[a].path.cmp(&entries[b].path))
+    });
+    for &i in &unread {
+        plan.skip[i] = true;
+    }
+    let unread_bytes: u64 = unread.iter().map(|&i| sizes[i]).sum();
+    let mut named: Vec<String> = unread
+        .iter()
+        .take(TOO_LARGE_NAMED)
+        .map(|&i| format!("{} ({})", entries[i].path, megabytes(sizes[i])))
+        .collect();
+    if unread.len() > TOO_LARGE_NAMED {
+        named.push(format!("and {} more", unread.len() - TOO_LARGE_NAMED));
+    }
+    let evidence = format!(
+        "{} file(s), {} in all, not read: {}",
+        unread.len(),
+        megabytes(unread_bytes),
+        named.join(", ")
+    );
+    let paths = unread.iter().map(|&i| entries[i].path.clone()).collect();
+    plan.signals
+        .push(inventory_signal(PATTERN_TOO_LARGE, paths, None, &evidence));
+    plan.signals.sort_by(|a, b| {
+        (a.fields.get("pattern"), &a.locations[0].file)
+            .cmp(&(b.fields.get("pattern"), &b.locations[0].file))
+    });
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 fn inventory_signal(

@@ -66,7 +66,12 @@ interface RunOut {
   stderr: string;
 }
 
-function run(args: string[], cwd: string, timeoutMs = 45_000): Promise<RunOut> {
+/** Exit code we report when a scan is stopped for taking too long. */
+const TIMED_OUT = 124;
+/** One scan may take this long: big repositories take a while to download. */
+const SCAN_MS = 240_000;
+
+function run(args: string[], cwd: string, timeoutMs = SCAN_MS): Promise<RunOut> {
   return new Promise((resolve) => {
     const child = spawn(binPath(), args, {
       cwd,
@@ -78,8 +83,9 @@ function run(args: string[], cwd: string, timeoutMs = 45_000): Promise<RunOut> {
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => { if (stdout.length < 8_000_000) stdout += d; });
     child.stderr.on("data", (d: Buffer) => { if (stderr.length < 200_000) stderr += d; });
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
-    child.on("close", (code: number | null) => { clearTimeout(timer); resolve({ code: code ?? 5, stdout, stderr }); });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);
+    child.on("close", (code: number | null) => { clearTimeout(timer); resolve({ code: timedOut ? TIMED_OUT : code ?? 5, stdout, stderr }); });
     child.on("error", (e: Error) => { clearTimeout(timer); resolve({ code: 5, stdout: "", stderr: String(e) }); });
   });
 }
@@ -173,9 +179,13 @@ function errorFor(code: number, stderr: string): ScanError {
   if (code === 4) {
     if (/\b(403|429)\b|rate.?limit/i.test(msg)) return { kind: "fetch", error: "GitHub is limiting requests right now. Try again in a minute." };
     if (/not found|404/i.test(msg)) return { kind: "fetch", error: "GitHub couldn't find that. Check the link, and note that only public repositories work here." };
-    if (/limit|too large|too many/i.test(msg)) return { kind: "fetch", error: "That skill is too large to scan here. Use the CLI for big repositories." };
+    if (/more than \d+ (files|directories)/i.test(msg)) return { kind: "limit", error: "That skill has more than 5,000 files. skillsniff stops there, so one scan can't run forever." };
+    if (/download limit|unpacks to more than/i.test(msg)) return { kind: "limit", error: "That repository is over 512 MB, too big to download here. Paste the link to the skill's own folder instead." };
+    if (/ratio/i.test(msg)) return { kind: "limit", error: "That download unpacks to far more than its size, which is how zip bombs work, so skillsniff stopped." };
+    if (/time|timed out/i.test(msg)) return { kind: "fetch", error: "GitHub took too long to send that repository. Try again in a minute." };
     return { kind: "fetch", error: "We couldn't download that skill from GitHub." };
   }
+  if (code === TIMED_OUT) return { kind: "limit", error: "That scan took longer than 4 minutes, so we stopped it. Paste the link to the skill's own folder, or scan it with the CLI." };
   return { kind: "internal", error: "Something went wrong on our side. Please try again." };
 }
 
@@ -207,7 +217,7 @@ async function finish(res: RunOut, workdir: string, source: ScanResult["source"]
   };
 }
 
-async function scanOne(g: GithubSource, input: string, timeoutMs = 45_000): Promise<ScanResult | ScanError> {
+async function scanOne(g: GithubSource, input: string, timeoutMs = SCAN_MS): Promise<ScanResult | ScanError> {
   const workdir = await fs.mkdtemp(path.join(os.tmpdir(), "ss-web-"));
   const arg = engineArg(g);
   const res = await run(["scan", arg, "--json", "--keep"], workdir, timeoutMs);
@@ -222,8 +232,10 @@ async function scanOne(g: GithubSource, input: string, timeoutMs = 45_000): Prom
 const NOT_SKILLS = /^(tests?|__tests__|fixtures?|__fixtures__|testdata|test-data|node_modules|vendor)$/i;
 const MAX_SKILLS = 30;
 const PARALLEL = 6;
-/** Stop starting new scans after this long, so the reply lands inside the 60 s request limit. */
-const BUDGET_MS = 36_000;
+/** Repositories bigger than this (in KB, as GitHub reports) download a few at a time, to keep memory in check. */
+const BIG_REPO_KB = 60_000;
+/** Stop starting new scans after this long, so the reply lands inside the 300 s request limit. */
+const BUDGET_MS = 180_000;
 
 async function githubApi<T>(route: string): Promise<T | null> {
   const token = process.env.GITHUB_TOKEN;
@@ -316,7 +328,9 @@ export async function scanGithub(input: string, pathOf?: (r: ScanResult) => stri
 
   const picks = [...groups.values()].map((copies) => ({ path: pickCopy(copies), copies: copies.length })).sort((a, b) => a.path.localeCompare(b.path));
   const start = Date.now();
-  const results = await pool(picks.slice(0, MAX_SKILLS), PARALLEL, (p) => (Date.now() - start > BUDGET_MS ? Promise.resolve(null) : scanOne({ ...pinned, path: p.path }, input, Math.max(5_000, 54_000 - (Date.now() - start)))));
+  const repoInfo = await githubApi<{ size: number }>(`/repos/${g.owner}/${g.repo}`);
+  const parallel = (repoInfo?.size ?? 0) > BIG_REPO_KB ? 2 : PARALLEL;
+  const results = await pool(picks.slice(0, MAX_SKILLS), parallel, (p) => (Date.now() - start > BUDGET_MS ? Promise.resolve(null) : scanOne({ ...pinned, path: p.path }, input, Math.max(5_000, 280_000 - (Date.now() - start)))));
   const skills: RepoSkill[] = [];
   const notScanned: string[] = picks.slice(MAX_SKILLS).map((p) => p.path);
   results.forEach((r, k) => {

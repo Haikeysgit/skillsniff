@@ -76,7 +76,7 @@ fn end_to_end_block_on_exfil_fixture() {
     assert_eq!(r.target.tree_sha256.len(), 64);
     assert_eq!(r.target.commit, None);
     assert_eq!(r.tool.name, "skillsniff");
-    assert_eq!(r.tool.rules, "2026.11.1");
+    assert_eq!(r.tool.rules, "2026.12.1");
     assert!(out.quarantine.is_some());
 
     let mut sorted = r.findings.clone();

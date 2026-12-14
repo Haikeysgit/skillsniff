@@ -31,6 +31,8 @@ fn basename(path: &str) -> &str {
 }
 
 /// Find the single skill in `inv`, reading its frontmatter from under `root`.
+/// A `SKILL.md` at the root makes the root the skill: that folder is what
+/// gets installed, and any `SKILL.md` below it is part of its content.
 pub fn detect_skill(inv: &Inventory, root: &Path) -> Result<SkillTarget, TargetError> {
     let skills: Vec<&FileEntry> = inv
         .files
@@ -40,6 +42,11 @@ pub fn detect_skill(inv: &Inventory, root: &Path) -> Result<SkillTarget, TargetE
     let entry = match skills.as_slice() {
         [] => return Err(TargetError::NoSkill),
         [one] => *one,
+        many if many.iter().any(|f| f.path == "SKILL.md") => many
+            .iter()
+            .copied()
+            .find(|f| f.path == "SKILL.md")
+            .expect("checked above"),
         many => {
             let mut dirs: Vec<String> = many.iter().map(|f| parent_dir(&f.path)).collect();
             dirs.sort();

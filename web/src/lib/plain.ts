@@ -26,6 +26,7 @@ function secretName(evidence = ""): string {
 /** One plain sentence for what a finding means for the person installing the skill. */
 export function plainFinding(f: Finding): string {
   const r = f.rule;
+  if (r === "inventory.too-large") return "Some files are too big to read, so they weren't checked.";
   if (r === "exfil.secret-to-network") return `It sends ${secretName(f.evidence)} to the internet.`;
   if (r === "exfil.env-to-network") return "It sends secrets from your environment to the internet.";
   if (r === "exec.download-and-run" || r === "exec.tainted-download-exec") return "It downloads a program from the internet and runs it.";

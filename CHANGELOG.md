@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-14
+
+### Fixed
+
+- Skills that ship big files (images, videos, apps) no longer fail with "too large". Files over 10 MB, and the largest files once 50 MB is used, are listed and not read. Everything else is still scanned, and the new `inventory.too-large` finding means the verdict is at least CAUTION.
+- Repositories up to 512 MB can be downloaded (it was 50 MB), so a skill inside a big repository scans. The download gets up to 10 minutes; connecting still times out after 60 seconds.
+- A repository with a `SKILL.md` at its root is scanned as that skill, even when other `SKILL.md` files sit inside it. Before, it failed with "multiple skills found".
+
+### Changed
+
+- Rules version 2026.12.1, with the new `inventory.too-large` rule.
+- Updated `serde` to 1.0.230; 1.0.229 was yanked.
+
 ## [0.1.4] - 2026-12-08
 
 ### Changed

@@ -114,17 +114,19 @@ pub fn acquire_github_with_token(
         "{}/{owner}/{repo}/tar.gz/{sha}",
         codeload_base.trim_end_matches('/')
     );
-    let mut body = get(&agent, &url, None, token, &what, &allowed)?;
-    let cap = limits.max_total_bytes;
+    // A big repository can take minutes to download on a slow connection, so
+    // the tarball gets a longer overall limit; connecting and the first
+    // response still time out after `fetch_timeout`.
+    let download = download_agent(limits.fetch_timeout);
+    let mut body = get(&download, &url, None, token, &what, &allowed)?;
+    let cap = limits.max_download_bytes;
     let mut bytes = Vec::new();
     body.by_ref()
         .take(cap.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| network(&format!("download failed: {e}")))?;
     if bytes.len() as u64 > cap {
-        return Err(AcquireError::LimitExceeded(format!(
-            "download is larger than the total limit of {cap} bytes"
-        )));
+        return Err(super::limits::download_exceeded(limits, "download"));
     }
 
     let quarantine = Quarantine::new()?;
@@ -149,6 +151,22 @@ pub fn acquire_github_with_token(
 fn agent(timeout: Duration) -> Agent {
     Agent::config_builder()
         .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .user_agent(format!("skillsniff/{}", crate::VERSION))
+        .build()
+        .into()
+}
+
+/// Overall time allowed for one tarball download.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn download_agent(timeout: Duration) -> Agent {
+    Agent::config_builder()
+        .timeout_global(Some(DOWNLOAD_TIMEOUT.max(timeout)))
+        .timeout_connect(Some(timeout))
+        .timeout_recv_response(Some(timeout))
         .max_redirects(0)
         .max_redirects_will_error(false)
         .http_status_as_error(false)
